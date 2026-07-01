@@ -12,11 +12,11 @@ import streamlit as st
 
 
 # ============================================================
-# RG EXECUTIVE SUITE v5.0
+# RG EXECUTIVE SUITE v6.0
 # ============================================================
 
 st.set_page_config(
-    page_title="RG Executive Suite v5.0",
+    page_title="RG Executive Suite v6.0",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -266,9 +266,9 @@ def num(v):
 
 def usd(v):
     try:
-        return "${:,.0f}".format(float(v)).replace(",", "X").replace(".", ",").replace("X", ".")
+        return "${:,.2f}".format(float(v))
     except Exception:
-        return "$0"
+        return "$0.00"
 
 
 def pct(v):
@@ -276,6 +276,37 @@ def pct(v):
         return "{:,.0f}%".format(float(v) * 100).replace(",", "X").replace(".", ",").replace("X", ".")
     except Exception:
         return "0%"
+
+
+def usd2(v):
+    try:
+        return "${:,.2f}".format(float(v))
+    except Exception:
+        return "$0.00"
+
+
+def is_money_col(col):
+    return str(col).upper() in {
+        "FOB", "MONTO_FOB", "MONTO US$ FOB",
+        "COSTO_LOGISTICO", "TOTAL_ESTIMADO", "FLETE", "SEGURO", "INTERES"
+    }
+
+
+def style_table(df):
+    fmt = {}
+    center_cols = []
+    for col in df.columns:
+        if is_money_col(col):
+            fmt[col] = "${:,.2f}"
+            center_cols.append(col)
+        elif pd.api.types.is_numeric_dtype(df[col]):
+            fmt[col] = "{:,.0f}"
+            center_cols.append(col)
+
+    styled = df.style.format(fmt)
+    if center_cols:
+        styled = styled.set_properties(subset=center_cols, **{"text-align": "center"})
+    return styled
 
 
 def metric_card(label, value, note="", style=""):
@@ -581,15 +612,39 @@ def to_excel_bytes(sheets):
 def plot_bar(d, x, y, title, color=RG_BLUE, top=12):
     d = d.copy().head(top)
     d = d.sort_values(x, ascending=True)
-    fig = px.bar(d, x=x, y=y, orientation="h", title=title, text=x)
-    fig.update_traces(marker_color=color, textposition="outside")
+
+    money_axis = is_money_col(x)
+    if money_axis:
+        d["_texto_grafico"] = d[x].apply(usd2)
+        hover_template = f"%{{y}}<br>{x}: %{{x:$,.2f}}<extra></extra>"
+        xaxis_tickprefix = "$"
+        xaxis_tickformat = ",.2f"
+    else:
+        d["_texto_grafico"] = d[x].apply(lambda v: f"{float(v):,.0f}" if pd.notna(v) else "0")
+        hover_template = f"%{{y}}<br>{x}: %{{x:,.0f}}<extra></extra>"
+        xaxis_tickprefix = None
+        xaxis_tickformat = ",.0f"
+
+    fig = px.bar(d, x=x, y=y, orientation="h", title=title, text="_texto_grafico")
+    fig.update_traces(
+        marker_color=color,
+        textposition="inside",
+        insidetextanchor="middle",
+        textfont=dict(color="white", size=12),
+        hovertemplate=hover_template,
+        cliponaxis=False,
+    )
     fig.update_layout(
         height=430,
         plot_bgcolor="white",
         paper_bgcolor="white",
-        margin=dict(l=20, r=20, t=50, b=20),
+        margin=dict(l=20, r=30, t=50, b=20),
         font=dict(color=RG_DARK_BLUE),
+        uniformtext_minsize=10,
+        uniformtext_mode="show",
     )
+    fig.update_xaxes(tickprefix=xaxis_tickprefix, tickformat=xaxis_tickformat)
+    fig.update_yaxes(title=None)
     return fig
 
 
@@ -720,12 +775,15 @@ if module == "🏠 Inicio Ejecutivo":
     estado = filtered.groupby(["Tipo", "Estado"], dropna=False).agg(Contenedores=("Contenedor", "count"), FOB=("Monto_FOB", "sum")).reset_index()
     col1, col2 = st.columns(2)
     with col1:
-        fig = px.bar(estado, x="Estado", y="Contenedores", color="Tipo", barmode="group", title="Contenedores por estado")
-        fig.update_layout(height=420, plot_bgcolor="white", paper_bgcolor="white")
+        fig = px.bar(estado, x="Estado", y="Contenedores", color="Tipo", barmode="group", title="Contenedores por estado", text="Contenedores")
+        fig.update_traces(textposition="inside", insidetextanchor="middle")
+        fig.update_layout(height=420, plot_bgcolor="white", paper_bgcolor="white", uniformtext_minsize=10, uniformtext_mode="show")
         st.plotly_chart(fig, use_container_width=True)
     with col2:
-        fig = px.bar(estado, x="Estado", y="FOB", color="Tipo", barmode="group", title="FOB por estado")
-        fig.update_layout(height=420, plot_bgcolor="white", paper_bgcolor="white")
+        fig = px.bar(estado, x="Estado", y="FOB", color="Tipo", barmode="group", title="FOB por estado", text="FOB")
+        fig.update_traces(texttemplate="$%{y:,.2f}", textposition="inside", insidetextanchor="middle")
+        fig.update_layout(height=420, plot_bgcolor="white", paper_bgcolor="white", uniformtext_minsize=10, uniformtext_mode="show")
+        fig.update_yaxes(tickprefix="$", tickformat=",.2f")
         st.plotly_chart(fig, use_container_width=True)
 
     st.markdown(
@@ -780,10 +838,8 @@ elif module == "📦 Control General":
             ],
         }
     )
-    resumen["Monto US$ FOB"] = resumen["Monto US$ FOB"].map(lambda x: f"${x:,.2f}")
-
     st.dataframe(
-        resumen,
+        style_table(resumen),
         use_container_width=True,
         hide_index=True,
     )
@@ -816,13 +872,15 @@ elif module == "🏍️ Motocicletas":
             }
         )
         fig = px.pie(estado_motos, values="Motos", names="Estado", title="Distribución de motos")
+        fig.update_traces(textinfo="label+percent+value")
         fig.update_layout(height=420, paper_bgcolor="white")
         st.plotly_chart(fig, use_container_width=True)
     with col2:
         st.plotly_chart(plot_bar(top5, "Total unidades", "Modelo", "Top 5 modelos", RG_BLUE, 5), use_container_width=True)
 
     st.subheader("Resumen por modelo")
-    st.dataframe(model_df.assign(**{"% del total": model_df["% del total"].map(pct)}), use_container_width=True, hide_index=True)
+    model_tabla = model_df.assign(**{"% del total": model_df["% del total"].map(pct)})
+    st.dataframe(style_table(model_tabla), use_container_width=True, hide_index=True)
 
     st.markdown(
         f'<div class="insight">Se controlan {num(metrics["motos_unid_total"])} motos: {num(metrics["motos_unid_agua"])} en tránsito ({pct(metrics["pct_motos_transito"])}), {num(metrics["motos_unid_alm"])} en almacén y {num(metrics["motos_unid_puerto"])} en puerto.</div>',
@@ -850,6 +908,7 @@ elif module == "🔧 Repuestos":
     rep_estado = reps.groupby("Estado").agg(Contenedores=("Contenedor", "count"), FOB=("Monto_FOB", "sum")).reset_index()
     with col1:
         fig = px.pie(rep_estado, values="Contenedores", names="Estado", title="Distribución de contenedores repuestos")
+        fig.update_traces(textinfo="label+percent+value")
         fig.update_layout(height=420, paper_bgcolor="white")
         st.plotly_chart(fig, use_container_width=True)
     with col2:
@@ -857,10 +916,8 @@ elif module == "🔧 Repuestos":
         st.plotly_chart(plot_bar(agencia, "FOB", "Agencia", "Top agencias por FOB", RG_RED, 10), use_container_width=True)
 
     reps_tabla = reps.copy()
-    reps_tabla["Monto_FOB"] = reps_tabla["Monto_FOB"].map(lambda x: f"${x:,.2f}")
-
     st.dataframe(
-        reps_tabla[["Estado", "Shipper", "Contenedor", "ETA", "Factura", "Monto_FOB", "Agencia", "Productos", "Docs", "Estado_Docs"]],
+        style_table(reps_tabla[["Estado", "Shipper", "Contenedor", "ETA", "Factura", "Monto_FOB", "Agencia", "Productos", "Docs", "Estado_Docs"]]),
         use_container_width=True,
         hide_index=True,
     )
@@ -884,7 +941,8 @@ elif module == "📈 KPIs Supply":
         metric_card("% tránsito", pct(metrics["pct_motos_transito"]), "Peso tránsito", "red" if metrics["pct_motos_transito"] > 0.6 else "green")
 
     section("01", "Ranking por modelo")
-    st.dataframe(model_df.assign(**{"% del total": model_df["% del total"].map(pct)}), use_container_width=True, hide_index=True)
+    model_tabla = model_df.assign(**{"% del total": model_df["% del total"].map(pct)})
+    st.dataframe(style_table(model_tabla), use_container_width=True, hide_index=True)
 
 
 elif module == "🔎 Buscador":
@@ -901,12 +959,10 @@ elif module == "🔎 Buscador":
         )
         result = filtered[mask].copy()
         result_tabla = result.copy()
-        if "Monto_FOB" in result_tabla.columns:
-            result_tabla["Monto_FOB"] = result_tabla["Monto_FOB"].map(lambda x: f"${x:,.2f}")
         c1, c2 = st.columns([1, 5])
         with c1:
             metric_card("Resultados", num(len(result)), "Coincidencias", "blue")
-        st.dataframe(result_tabla, use_container_width=True, hide_index=True)
+        st.dataframe(style_table(result_tabla), use_container_width=True, hide_index=True)
     else:
         st.info("Escribe una palabra, factura, contenedor o modelo para buscar.")
 
@@ -942,4 +998,4 @@ elif module == "📤 Descargas":
         )
 
 st.markdown("---")
-st.caption("RG Executive Suite v5.0 · Inicio Ejecutivo · Control General · Motocicletas · Repuestos · KPIs Supply · Buscador · Descargas.")
+st.caption("RG Executive Suite v6.0 · Inicio Ejecutivo · Control General · Motocicletas · Repuestos · KPIs Supply · Buscador · Descargas.")
